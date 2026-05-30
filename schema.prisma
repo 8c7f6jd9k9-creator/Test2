@@ -1,0 +1,209 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomKind {
+  COUPLE
+  GROUP_OF_FOUR
+}
+
+enum GroupMatchPolicy {
+  ALL_FOUR_ONLY
+  ANONYMOUS_SUBGROUPS
+  DISCUSSION_ONLY
+}
+
+enum ParticipantStatus {
+  JOINED
+  IN_PROGRESS
+  COMPLETED
+  DELETED
+}
+
+enum AdminRole {
+  admin_sensitive_data_viewer
+}
+
+model Room {
+  id                      String             @id @default(uuid()) @db.Uuid
+  inviteCode              String             @unique
+  pinHash                 String?
+  expiresAt               DateTime
+  deleteAfterViewing      Boolean            @default(false)
+  noResultRetention       Boolean            @default(false)
+  deletedAt               DateTime?
+  testMode                String             @default("short")
+  selectedSections        String[]
+  kind                    RoomKind           @default(COUPLE)
+  maxParticipants         Int                @default(2)
+  groupMatchPolicy        GroupMatchPolicy   @default(ALL_FOUR_ONLY)
+  joiningClosed           Boolean            @default(false)
+  revealAliasesOnMatches  Boolean            @default(false)
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  participants            Participant[]
+  invites                 InviteToken[]
+  result                  RoomResult?
+  diagnosticConsent       DiagnosticConsent?
+  adminDataGrants         AdminDataGrant[]
+  auditLogs               AuditLog[]
+  events                  RoomEvent[]
+
+  @@index([expiresAt])
+  @@index([deletedAt])
+}
+
+model Participant {
+  id                        String              @id @default(uuid()) @db.Uuid
+  roomId                    String              @db.Uuid
+  slotNumber                Int
+  status                    ParticipantStatus   @default(JOINED)
+  agreementAcceptedAt       DateTime?
+  encryptedSubmission       String?
+  pseudonym                 String?
+  pseudonymNormalized       String?
+  allowMatchIdentityReveal  Boolean             @default(false)
+  completedAt               DateTime?
+  joinedAt                  DateTime             @default(now())
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+  room                      Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sessions                  ParticipantSession[]
+  revealConsents            MatchRevealConsent[]
+  grantedDiagnosticFor      DiagnosticConsent[]  @relation("GrantedByParticipant")
+
+  @@unique([roomId, slotNumber])
+  @@unique([roomId, pseudonymNormalized])
+  @@index([roomId])
+}
+
+model InviteToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  roomId      String    @db.Uuid
+  slotNumber  Int
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, slotNumber])
+  @@index([expiresAt])
+}
+
+model ParticipantSession {
+  id             String       @id @default(uuid()) @db.Uuid
+  participantId  String       @db.Uuid
+  tokenHash      String       @unique
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime     @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  participant    Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([participantId])
+  @@index([expiresAt])
+}
+
+model MatchRevealConsent {
+  id                String       @id @default(uuid()) @db.Uuid
+  roomId            String       @db.Uuid
+  matchId           String
+  participantId     String       @db.Uuid
+  revealMembership  Boolean      @default(false)
+  decidedAt         DateTime     @default(now())
+  participant       Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, participantId])
+  @@index([roomId, matchId])
+}
+
+model RoomEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  roomId      String    @db.Uuid
+  eventType   String
+  slotNumber  Int?
+  createdAt   DateTime  @default(now())
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+}
+
+model RoomResult {
+  id               String    @id @default(uuid()) @db.Uuid
+  roomId           String    @unique @db.Uuid
+  encryptedPayload String
+  createdAt        DateTime  @default(now())
+  viewedAt         DateTime?
+  room             Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+}
+
+model DiagnosticConsent {
+  id                     String       @id @default(uuid()) @db.Uuid
+  roomId                 String       @unique @db.Uuid
+  enabled                Boolean      @default(false)
+  enabledAt              DateTime?
+  expiresAt              DateTime?
+  revokedAt              DateTime?
+  usedAt                 DateTime?
+  grantedByParticipantId String?      @db.Uuid
+  room                   Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  grantedByParticipant   Participant? @relation("GrantedByParticipant", fields: [grantedByParticipantId], references: [id], onDelete: SetNull)
+}
+
+model AdminSession {
+  id            String           @id @default(uuid()) @db.Uuid
+  adminId       String
+  tokenHash     String           @unique
+  role          AdminRole
+  totpVerified  Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+  lastSeenAt    DateTime         @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  dataGrants    AdminDataGrant[]
+  auditLogs     AuditLog[]
+
+  @@index([expiresAt])
+  @@index([revokedAt])
+}
+
+model AdminDataGrant {
+  id             String       @id @default(uuid()) @db.Uuid
+  roomId         String       @db.Uuid
+  adminSessionId String       @db.Uuid
+  reason         String
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime
+  closedAt       DateTime?
+  room           Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  adminSession   AdminSession @relation(fields: [adminSessionId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, expiresAt])
+  @@index([adminSessionId])
+}
+
+model AuditLog {
+  id                 String        @id @default(uuid()) @db.Uuid
+  action             String
+  outcome            String
+  adminId            String?
+  roomId             String?       @db.Uuid
+  adminSessionId     String?       @db.Uuid
+  reason             String?
+  viewedSections     String[]
+  ipAddressHash      String?
+  ipAddressEncrypted String?
+  createdAt          DateTime      @default(now())
+  room               Room?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  adminSession       AdminSession? @relation(fields: [adminSessionId], references: [id], onDelete: SetNull)
+
+  @@index([roomId, createdAt])
+  @@index([adminId, createdAt])
+}
